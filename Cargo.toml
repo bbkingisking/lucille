@@ -1,0 +1,25 @@
+[workspace]
+members = ["crates/lucille-settings", "crates/lucille-settings-gpui"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+authors = ["bbkingisking"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+
+[profile.test.package.lucille-settings-gpui]
+debug = 0
+strip = "debuginfo"
+
+[patch.crates-io]
+# gpui-pre 0.3.16 with two fixes: hover styles that follow content moving under
+# a still pointer (gpui), and fallback fonts without a Latin `m`, such as color
+# emoji, kept usable on Linux (wgpu). gpui-pre-linux needs no patch.
+gpui-pre = { git = "https://github.com/bbkingisking/gpui-pre", rev = "44c63a31658e7e0999edeb0132c2340c32eab85b" }
+gpui-pre-wgpu = { git = "https://github.com/bbkingisking/gpui-pre", rev = "44c63a31658e7e0999edeb0132c2340c32eab85b" }
