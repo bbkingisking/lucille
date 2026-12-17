@@ -228,3 +228,29 @@ fn runtime_only_fields_fail_before_any_write() {
     assert!(matches!(Store::<Bad>::open(&path), Err(Error::Schema(_))));
     assert!(!path.exists());
 }
+
+#[test]
+fn problems_name_their_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.yaml");
+    for (broken, problem) in [
+        ("size: 21", "line 3: size must be between 11 and 20"),
+        ("size: 14\nzebra: 1\napple: 1", "line 4: unknown key zebra"),
+        (
+            "enabled: false\nsize: [14]",
+            "line 4: size must be a scalar",
+        ),
+        (
+            "size: 12\n\nmotion: maybe",
+            "line 5: motion: unknown variant",
+        ),
+        ("enabled: 1\nsize: 99", "line 3: enabled: invalid type"),
+        ("size: 14\nsize: 15", "line 4"),
+        ("enabled: true\nsize: [", "line 4"),
+    ] {
+        fs::write(&path, format!("# mine\n\n{broken}\n")).unwrap();
+        let store = Store::<Prefs>::open(&path).unwrap();
+        let told = store.problem().unwrap().lines().next().unwrap();
+        assert!(told.contains(problem), "{broken}: {told}");
+    }
+}

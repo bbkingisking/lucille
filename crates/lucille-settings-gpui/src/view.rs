@@ -10,6 +10,10 @@ use gpui_kit::{
     *,
 };
 use lucille_settings::{Settings, Store};
+use std::rc::Rc;
+
+type Open = dyn Fn(&mut Window, &mut App);
+type Visible = dyn Fn(&App) -> bool;
 
 pub struct Page<S> {
     title: &'static str,
@@ -30,10 +34,34 @@ impl<S> Page<S> {
     }
 }
 
+/// Something kept elsewhere, opened from the bottom of the sidebar: a name and what clicking it does. The view marks it with an arrow, so it can't pass for a page or a setting.
+pub struct Link {
+    title: &'static str,
+    open: Rc<Open>,
+    visible: Option<Box<Visible>>,
+}
+
+impl Link {
+    pub fn new(title: &'static str, open: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self {
+            title,
+            open: Rc::new(open),
+            visible: None,
+        }
+    }
+
+    /// Show it only while this holds. Notify the view when that changes.
+    pub fn visible(mut self, visible: impl Fn(&App) -> bool + 'static) -> Self {
+        self.visible = Some(Box::new(visible));
+        self
+    }
+}
+
 /// Render in a GPUI Kit window. Search shows all matching rows together, in declaration order. Selecting a category exits search.
 pub struct SettingsView<S> {
     store: Entity<Store<S>>,
     pages: Vec<Page<S>>,
+    links: Vec<Link>,
     selected: usize,
     search: Entity<InputState>,
     focus: FocusHandle,
@@ -68,11 +96,17 @@ impl<S: Settings> SettingsView<S> {
         Self {
             store,
             pages,
+            links: Vec::new(),
             selected: 0,
             search,
             focus,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub fn link(mut self, link: Link) -> Self {
+        self.links.push(link);
+        self
     }
 
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -120,6 +154,11 @@ impl<S: Settings> Render for SettingsView<S> {
                 .hover(|row| row.bg(theme.sidebar_accent.opacity(0.5)))
                 .child(title)
         };
+        let external = || {
+            Icon::new(IconName::ExternalLink)
+                .xsmall()
+                .text_color(theme.muted_foreground)
+        };
         let mut sidebar = div()
             .flex()
             .flex_col()
@@ -160,13 +199,11 @@ impl<S: Settings> Render for SettingsView<S> {
                     .rounded_md()
                     .border_1()
                     .border_color(theme.danger)
-                    .child(
-                        problem
-                            .lines()
-                            .next()
-                            .unwrap_or("Invalid settings")
-                            .to_owned(),
-                    ),
+                    .text_color(theme.danger)
+                    .child(format!(
+                        "settings.yaml can't be used, or changed from here, until it's fixed: {}",
+                        summary(problem)
+                    )),
             );
         }
         let mut found = false;
@@ -224,13 +261,20 @@ impl<S: Settings> Render for SettingsView<S> {
         sidebar = sidebar
             .child(div().flex_1())
             .child(div().h(px(1.)).my_2().bg(theme.sidebar_border))
-            .child(
-                action("Edit settings.yaml")
-                    .child(Icon::new(IconName::ExternalLink).xsmall())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.open_with_system(this.store.read(cx).path())
-                    })),
+            .children(
+                self.links
+                    .iter()
+                    .filter(|link| link.visible.as_ref().is_none_or(|visible| visible(cx)))
+                    .map(|link| {
+                        let open = link.open.clone();
+                        action(link.title)
+                            .child(external())
+                            .on_click(move |_, window, cx| open(window, cx))
+                    }),
             )
+            .child(action("Edit settings.yaml").child(external()).on_click(
+                cx.listener(|this, _, _, cx| cx.open_with_system(this.store.read(cx).path())),
+            ))
             .child(
                 action("Reset to defaults")
                     .on_click(cx.listener(|this, _, window, cx| this.confirm_reset(window, cx))),
@@ -256,17 +300,29 @@ impl<S: Settings> Render for SettingsView<S> {
     }
 }
 
+/// The first line, without the prefixes the banner makes redundant. What follows is a snippet of the file.
+fn summary(problem: &str) -> &str {
+    let line = problem.lines().next().unwrap_or_default();
+    let line = line.strip_prefix("Invalid settings: ").unwrap_or(line);
+    line.strip_prefix("error: ").unwrap_or(line)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Page, Row, SettingsView};
+    use super::{Link, Page, Row, SettingsView};
     use gpui_kit as gpui;
     use gpui_kit::{
-        AppContext, Modifiers, TestAppContext, VisualTestContext,
+        AppContext, Modifiers, Task, TestAppContext, VisualTestContext,
         component::{Root, WindowExt},
         px, size,
     };
     use lucille_settings::{Settings, Store};
     use serde::{Deserialize, Serialize};
+    use std::{
+        cell::Cell,
+        path::{Path, PathBuf},
+        rc::Rc,
+    };
 
     #[derive(Serialize, Deserialize, Clone, PartialEq, Settings)]
     struct Prefs {
@@ -335,5 +391,84 @@ mod tests {
         assert!(window.update(|window, cx| window.has_active_dialog(cx)));
         window.simulate_keystrokes("enter");
         assert_eq!(std::fs::read_to_string(path).unwrap(), initial);
+    }
+
+    #[derive(Serialize, Deserialize, Clone, PartialEq, Settings)]
+    struct Pictures {
+        /// The picture on top.
+        #[setting(default = None)]
+        picture: Option<PathBuf>,
+    }
+
+    #[gpui::test]
+    fn choose_files_and_follow_links(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.yaml");
+        let store = cx.update(|cx| {
+            gpui::init(cx);
+            cx.new(|_| Store::<Pictures>::open(&path).unwrap())
+        });
+        let opened = Rc::new(Cell::new(0));
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let settings = cx.new(|cx| {
+                let page = Page::new("Appearance").row(Row::file(
+                    "Picture",
+                    Pictures::PICTURE,
+                    |path, _| {
+                        Task::ready(match path.extension() {
+                            Some(_) => Ok(Path::new("kept").join(path.file_name().unwrap())),
+                            None => Err("Not a picture".into()),
+                        })
+                    },
+                ));
+                let opened = opened.clone();
+                SettingsView::new(store.clone(), [page], window, cx)
+                    .link(Link::new("Account", move |_, _| {
+                        opened.set(opened.get() + 1)
+                    }))
+                    .link(Link::new("Hidden", |_, _| {}).visible(|_| false))
+            });
+            Root::new(settings, window, cx)
+        });
+        window.simulate_resize(size(px(820.), px(560.)));
+        let click = |w: &mut VisualTestContext, target| {
+            w.update(|window, cx| window.draw(cx).clear(cx));
+            let bounds = w
+                .debug_bounds(target)
+                .unwrap_or_else(|| panic!("missing {target}"));
+            w.simulate_click(bounds.center(), Modifiers::default());
+        };
+        let picture =
+            |w: &mut VisualTestContext| w.update(|_, cx| store.read(cx).get().picture.clone());
+        let choose = |w: &mut VisualTestContext, path: &'static str| {
+            click(w, "choose-file");
+            w.simulate_path_prompt_response(move |_| Some(vec![path.into()]));
+            w.run_until_parked();
+        };
+        choose(window, "/elsewhere/cat.png");
+        assert_eq!(picture(window), Some("kept/cat.png".into()));
+        // Refused: the one before stays.
+        choose(window, "/elsewhere/cat");
+        assert_eq!(picture(window), Some("kept/cat.png".into()));
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(window.debug_bounds("row-problem").is_some());
+        click(window, "reset-field");
+        assert_eq!(picture(window), None);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(window.debug_bounds("row-problem").is_none());
+        click(window, "Account");
+        assert_eq!(opened.get(), 1);
+        assert!(window.debug_bounds("Hidden").is_none());
+        assert!(window.debug_bounds("Edit settings.yaml").is_some());
+        assert!(window.debug_bounds("Reset to defaults").is_some());
+    }
+
+    #[test]
+    fn problems_are_summarized() {
+        assert_eq!(
+            super::summary("Invalid settings: error: line 1: oops\n  |\n1 | x"),
+            "line 1: oops"
+        );
+        assert_eq!(super::summary("/a: denied"), "/a: denied");
     }
 }

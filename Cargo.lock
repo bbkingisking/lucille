@@ -4132,7 +4132,7 @@ dependencies = [
 
 [[package]]
 name = "lucille-settings"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lucille-settings-derive",
  "serde",
@@ -4145,7 +4145,7 @@ dependencies = [
 
 [[package]]
 name = "lucille-settings-derive"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4154,7 +4154,7 @@ dependencies = [
 
 [[package]]
 name = "lucille-settings-gpui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gpui-kit",
  "lucille-settings",

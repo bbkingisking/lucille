@@ -1,5 +1,7 @@
 use crate::{Error, Settings};
 use serde_json::{Map, Value};
+use serde_saphyr::Spanned;
+use std::collections::BTreeMap;
 
 type Values = Map<String, Value>;
 
@@ -9,25 +11,48 @@ pub(crate) struct Document<S> {
     fields: Vec<crate::FieldInfo>,
 }
 
-fn mapping(text: &str) -> Result<Values, String> {
+/// A setting as the file has it.
+struct Change {
+    line: u64,
+    key: String,
+    value: Value,
+}
+
+impl Change {
+    fn error(&self, problem: impl std::fmt::Display) -> String {
+        format!("line {}: {problem}", self.line)
+    }
+}
+
+/// The file's settings, from top to bottom.
+fn changes(text: &str) -> Result<Vec<Change>, String> {
     if text
         .lines()
         .all(|l| l.trim().is_empty() || l.trim_start().starts_with('#'))
     {
-        return Ok(Values::new());
+        return Ok(Vec::new());
     }
     // YAML 1.2 leaves on/off available for enum variants.
     let mut options = serde_saphyr::Options::default();
     options.strict_booleans = true;
     options.reject_unsupported_tags = true;
-    let values: Values =
+    let values: BTreeMap<String, Spanned<Value>> =
         serde_saphyr::from_str_with_options(text, options).map_err(|e| e.to_string())?;
-    for (key, value) in &values {
-        if value.is_array() || value.is_object() {
-            return Err(format!("{key} must be a scalar"));
+    let mut changes: Vec<_> = values
+        .into_iter()
+        .map(|(key, value)| Change {
+            line: value.referenced.line(),
+            key,
+            value: value.value,
+        })
+        .collect();
+    changes.sort_by_key(|change| change.line);
+    for change in &changes {
+        if change.value.is_array() || change.value.is_object() {
+            return Err(change.error(format!("{} must be a scalar", change.key)));
         }
     }
-    Ok(values)
+    Ok(changes)
 }
 
 fn decode<S: Settings>(values: Values) -> Result<S, String> {
@@ -93,15 +118,28 @@ impl<S: Settings> Document<S> {
     }
 
     pub fn parse(&self, text: &str) -> Result<S, Error> {
-        let changes = mapping(text).map_err(Error::Invalid)?;
+        let changes = changes(text).map_err(Error::Invalid)?;
         let mut values = self.values.clone();
-        for (key, value) in changes {
-            let slot = values
-                .get_mut(&key)
-                .ok_or_else(|| Error::Invalid(format!("unknown key {key}")))?;
-            *slot = value;
+        for change in &changes {
+            let slot = values.get_mut(&change.key).ok_or_else(|| {
+                Error::Invalid(change.error(format!("unknown key {}", change.key)))
+            })?;
+            *slot = change.value.clone();
         }
-        decode(values).map_err(Error::Invalid)
+        decode(values).map_err(|problem| Error::Invalid(self.locate(&changes, problem)))
+    }
+
+    /// Decoding sees all the settings at once, without their lines. Find the first that fails on top of the defaults alone.
+    fn locate(&self, changes: &[Change], problem: String) -> String {
+        changes
+            .iter()
+            .find_map(|change| {
+                let mut values = self.values.clone();
+                values.insert(change.key.clone(), change.value.clone());
+                let problem = decode::<S>(values).err()?;
+                Some(change.error(problem))
+            })
+            .unwrap_or(problem)
     }
 
     pub fn reference(&self) -> Result<String, Error> {
