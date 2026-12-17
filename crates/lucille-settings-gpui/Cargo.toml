@@ -8,7 +8,7 @@ license.workspace = true
 description = "GPUI settings window for Lucille applications."
 
 [dependencies]
-lucille-settings = { version = "=0.1.1", path = "../lucille-settings" }
+lucille-settings = { version = "=0.2.0", path = "../lucille-settings" }
 gpui-kit.workspace = true
 
 [dev-dependencies]
