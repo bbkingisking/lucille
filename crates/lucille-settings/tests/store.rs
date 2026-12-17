@@ -1,43 +1,61 @@
-use lucille_settings::{Error, Settings, Store, field};
+use lucille_settings::{Error, SettingChoice, Settings, Store};
 use serde::{Deserialize, Serialize};
 use std::fs;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, SettingChoice)]
 #[serde(rename_all = "lowercase")]
 enum Motion {
+    /// Follow the desktop.
+    #[choice(label = "System default")]
     System,
+    /// Always reduce.
     On,
+    /// Always animate.
     Off,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Settings)]
 struct Prefs {
+    /// Size in pixels
+    #[setting(default = 14, range = 11..=20)]
     size: u8,
+    /// Movement
+    #[setting(default = Motion::System)]
     motion: Motion,
+    #[setting(default = true)]
     enabled: bool,
+    #[setting(default = None)]
     path: Option<std::path::PathBuf>,
 }
 
-impl Settings for Prefs {
-    const DEFAULTS: &str =
-        "# Size in pixels\nsize: 14\n\n# Movement\nmotion: system\nenabled: true\npath: null\n";
-    fn validate(&self) -> Result<(), String> {
-        (11..=20)
-            .contains(&self.size)
-            .then_some(())
-            .ok_or("size out of range".into())
-    }
+#[test]
+fn export_is_stable_and_uses_serde_names_in_declaration_order() {
+    let yaml = Prefs::defaults_yaml().unwrap();
+    assert_eq!(
+        yaml,
+        "# Size in pixels\n# Range: 11–20\nsize: 14\n\n# Movement\n#   system: Follow the desktop.\n#   on: Always reduce.\n#   off: Always animate.\nmotion: system\n\nenabled: true\n\npath: null\n"
+    );
+    assert_eq!(yaml, Prefs::defaults_yaml().unwrap());
+    assert_eq!(Motion::CHOICES[0].label, "System default");
+    assert_eq!(Prefs::SIZE.bounds, Some((11, 20)));
 }
 
 #[test]
-fn template_is_the_only_source_of_defaults() {
+fn generated_defaults_are_commented_out_in_the_user_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config/settings.yaml");
     let mut store = Store::<Prefs>::open(&path).unwrap();
     assert_eq!(store.problem(), None);
     let initial = fs::read_to_string(&path).unwrap();
-    assert!(initial.ends_with("# Size in pixels\n# size: 14\n\n# Movement\n# motion: system\n# enabled: true\n# path: null\n"));
-    let size = field!(Prefs, size);
+    assert!(initial.lines().all(|l| l.is_empty() || l.starts_with('#')));
+    for line in Prefs::defaults_yaml()
+        .unwrap()
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        assert!(initial.contains(&format!("# {line}\n")));
+    }
+    let size = Prefs::SIZE;
     store.update(|s| size.set(s, 18)).unwrap();
     assert!(store.modified(size));
     assert_eq!(
@@ -132,15 +150,13 @@ fn paths_are_scalars_even_with_yaml_punctuation() {
 }
 
 #[test]
-fn incomplete_defaults_are_a_schema_error() {
-    #[derive(Clone, PartialEq, Serialize, Deserialize)]
+fn out_of_range_defaults_are_a_schema_error() {
+    #[derive(Clone, PartialEq, Serialize, Deserialize, Settings)]
     struct Bad {
+        #[setting(default = 9, range = 11..=20)]
         size: u8,
-        missing: bool,
     }
-    impl Settings for Bad {
-        const DEFAULTS: &str = "size: 14";
-    }
+    assert!(matches!(Bad::defaults_yaml(), Err(Error::Schema(_))));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("broken");
     assert!(matches!(Store::<Bad>::open(&path), Err(Error::Schema(_))));
@@ -165,25 +181,22 @@ fn symlink_survives_atomic_replace_and_dangling_links_are_blocked() {
 
 #[test]
 fn upgrades_change_inherited_values_and_keep_overrides() {
-    #[derive(Clone, PartialEq, Serialize, Deserialize)]
+    #[derive(Clone, PartialEq, Serialize, Deserialize, Settings)]
     struct V1 {
+        #[setting(default = 14)]
         size: u8,
+        #[setting(default = false)]
         compact: bool,
     }
-    impl Settings for V1 {
-        const DEFAULTS: &str = "size: 14\ncompact: false\n";
-    }
-
-    #[derive(Clone, PartialEq, Serialize, Deserialize)]
+    #[derive(Clone, PartialEq, Serialize, Deserialize, Settings)]
     struct V2 {
+        #[setting(default = 16)]
         size: u8,
+        #[setting(default = false)]
         compact: bool,
+        #[setting(default = true)]
         hints: bool,
     }
-    impl Settings for V2 {
-        const DEFAULTS: &str = "size: 16\ncompact: false\nhints: true\n";
-    }
-
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.yaml");
     Store::<V1>::open(&path)
@@ -196,26 +209,22 @@ fn upgrades_change_inherited_values_and_keep_overrides() {
     assert!(
         fs::read_to_string(path)
             .unwrap()
-            .ends_with("# size: 16\ncompact: true\n# hints: true\n")
+            .ends_with("# size: 16\n\ncompact: true\n\n# hints: true\n")
     );
 }
 
 #[test]
-fn runtime_only_changes_cannot_silently_succeed() {
-    #[derive(Clone, PartialEq, Serialize, Deserialize)]
+fn runtime_only_fields_fail_before_any_write() {
+    #[derive(Clone, PartialEq, Serialize, Deserialize, Settings)]
     struct Bad {
+        #[setting(default = true)]
         enabled: bool,
         #[serde(skip)]
+        #[setting(default = None)]
         last_checked: Option<u64>,
-    }
-    impl Settings for Bad {
-        const DEFAULTS: &str = "enabled: true\n";
     }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.yaml");
-    let mut store = Store::<Bad>::open(&path).unwrap();
-    let before = fs::read_to_string(&path).unwrap();
-    assert!(store.update(|s| s.last_checked = Some(42)).is_err());
-    assert_eq!(store.get().last_checked, None);
-    assert_eq!(fs::read_to_string(path).unwrap(), before);
+    assert!(matches!(Store::<Bad>::open(&path), Err(Error::Schema(_))));
+    assert!(!path.exists());
 }

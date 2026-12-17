@@ -6,6 +6,7 @@ type Values = Map<String, Value>;
 pub(crate) struct Document<S> {
     pub defaults: S,
     values: Values,
+    fields: Vec<crate::FieldInfo>,
 }
 
 fn mapping(text: &str) -> Result<Values, String> {
@@ -41,28 +42,57 @@ fn decode<S: Settings>(values: Values) -> Result<S, String> {
     Ok(settings)
 }
 
-fn entry(line: &str) -> Option<&str> {
-    if line.trim().is_empty() || line.trim_start().starts_with('#') {
-        return None;
+const HEADER: &str = "\
+# Commented settings follow the defaults, including changes in future versions.
+# Uncomment a setting to override it. Edits apply when the app returns to the
+# foreground. Startup and in-app changes regenerate this file, including comments.
+";
+
+/// Keep enum names readable. Quote ambiguous strings and arbitrary paths with
+/// JSON escaping, which is also valid single-line YAML.
+pub(crate) fn scalar(value: &Value) -> Result<String, String> {
+    match value {
+        Value::Array(_) | Value::Object(_) => Err("expected a scalar setting".into()),
+        Value::String(s)
+            if !s.is_empty()
+                && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                && !matches!(s.as_str(), "true" | "false" | "null") =>
+        {
+            Ok(s.clone())
+        }
+        _ => Ok(value.to_string()),
     }
-    Some(line.split_once(':').map_or(line, |(key, _)| key))
 }
 
 impl<S: Settings> Document<S> {
     pub fn new() -> Result<Self, Error> {
-        if S::HEADER.lines().any(|line| entry(line).is_some()) {
-            return Err(Error::Schema("header must contain only comments".into()));
+        let defaults = S::default();
+        let fields = S::fields()?;
+        let Value::Object(values) =
+            serde_json::to_value(&defaults).map_err(|e| Error::Schema(e.to_string()))?
+        else {
+            return Err(Error::Schema("expected a settings struct".into()));
+        };
+        for field in &fields {
+            if !values.contains_key(field.key) {
+                return Err(Error::Schema(format!(
+                    "{} must serialize under its own name",
+                    field.key
+                )));
+            }
         }
-        let values = mapping(S::DEFAULTS).map_err(Error::Schema)?;
-        let keys: Vec<_> = S::DEFAULTS.lines().filter_map(entry).collect();
-        if keys.is_empty()
-            || keys.len() != values.len()
-            || keys.iter().any(|key| !values.contains_key(*key))
+        if values.len() != fields.len()
+            || decode::<S>(values.clone()).map_err(Error::Schema)? != defaults
         {
-            return Err(Error::Schema("expected one top-level key per line".into()));
+            return Err(Error::Schema(
+                "defaults must round-trip without data loss".into(),
+            ));
         }
-        let defaults = decode(values.clone()).map_err(Error::Schema)?;
-        Ok(Self { defaults, values })
+        Ok(Self {
+            defaults,
+            values,
+            fields,
+        })
     }
 
     pub fn parse(&self, text: &str) -> Result<S, Error> {
@@ -77,30 +107,44 @@ impl<S: Settings> Document<S> {
         decode(values).map_err(Error::Invalid)
     }
 
+    pub fn reference(&self) -> Result<String, Error> {
+        self.format(&self.defaults, false)
+    }
+
     pub fn render(&self, settings: &S) -> Result<String, Error> {
+        self.format(settings, true)
+    }
+
+    fn format(&self, settings: &S, user_file: bool) -> Result<String, Error> {
         settings.validate().map_err(Error::Invalid)?;
         let values = serde_json::to_value(settings).map_err(|e| Error::Invalid(e.to_string()))?;
-        let mut text = S::HEADER.trim_end().to_string();
-        if !text.is_empty() {
-            text.push_str("\n\n");
-        }
-        for line in S::DEFAULTS.lines() {
-            if let Some(key) = entry(line) {
-                let value = values
-                    .get(key)
-                    .ok_or_else(|| Error::Invalid(format!("missing key {key}")))?;
-                if value != &self.values[key] {
-                    text.push_str(key);
-                    text.push_str(": ");
-                    // JSON scalar literals are single-line YAML, including
-                    // strings with embedded newlines, colons or comment marks.
-                    text.push_str(&value.to_string());
-                    text.push('\n');
-                    continue;
+        let mut text = if user_file {
+            HEADER.to_owned()
+        } else {
+            String::new()
+        };
+        for field in &self.fields {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            for line in &field.comments {
+                text.push('#');
+                if !line.is_empty() {
+                    text.push(' ');
+                    text.push_str(line);
                 }
+                text.push('\n');
+            }
+            let key = field.key;
+            let value = values
+                .get(key)
+                .ok_or_else(|| Error::Invalid(format!("missing key {key}")))?;
+            if user_file && value == &self.values[key] {
                 text.push_str("# ");
             }
-            text.push_str(line);
+            text.push_str(key);
+            text.push_str(": ");
+            text.push_str(&scalar(value).map_err(Error::Invalid)?);
             text.push('\n');
         }
         if &self.parse(&text)? != settings {

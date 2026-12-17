@@ -6,7 +6,7 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
-lucille-settings = { path = "../lucille-settings" }
+lucille-settings = { version = "=0.1.0", path = "../lucille-settings" }
 gpui-kit.workspace = true
 
 [dev-dependencies]

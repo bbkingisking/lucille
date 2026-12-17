@@ -266,29 +266,22 @@ mod tests {
         component::{Root, WindowExt},
         px, size,
     };
-    use lucille_settings::{Settings, Store, field};
+    use lucille_settings::{Settings, Store};
     use serde::{Deserialize, Serialize};
 
-    #[derive(Serialize, Deserialize, Clone, PartialEq)]
+    #[derive(Serialize, Deserialize, Clone, PartialEq, Settings)]
     struct Prefs {
+        #[setting(default = 14, range = 11..=20)]
         size: u8,
+        /// Reduce text spacing.
+        #[setting(default = false)]
         compact: bool,
-    }
-    impl Settings for Prefs {
-        const DEFAULTS: &str = "size: 14\ncompact: false\n";
     }
 
     fn pages() -> [Page<Prefs>; 2] {
         [
-            Page::new("Appearance").row(Row::stepper(
-                "Text size",
-                field!(Prefs, size),
-                11..=20,
-                " px",
-            )),
-            Page::new("Layout").row(
-                Row::toggle("Compact", field!(Prefs, compact)).description("Reduce text spacing."),
-            ),
+            Page::new("Appearance").row(Row::stepper("Text size", Prefs::SIZE, " px")),
+            Page::new("Layout").row(Row::toggle("Compact", Prefs::COMPACT)),
         ]
     }
 

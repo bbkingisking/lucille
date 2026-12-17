@@ -1,55 +1,47 @@
-//! Local, user-editable preferences. A setting is a typed value that round-trips
-//! through the documented YAML file. Live application state belongs elsewhere.
-//!
-//! Use one plain struct with required fields, including for deserialization.
-//! Supported values are booleans, numbers, strings, unit enums and optional
-//! scalars (including UTF-8 paths). Use true/false for booleans. YAML 1.2
-//! treats on/off as strings, so those spellings can name enum variants.
-//! Omitted keys inherit the shipped defaults. Saving a value equal to its default
-//! restores inheritance. The file is generated, so edits to comments are temporary.
+//! Declare local preferences once. Field order, doc comments, defaults and
+//! ranges drive both the settings file and the optional GPUI controls.
 //!
 //! ```
-//! use lucille_settings::{Settings, Store, field};
+//! use lucille_settings::{Settings, Store};
 //! use serde::{Deserialize, Serialize};
 //!
-//! #[derive(Clone, PartialEq, Serialize, Deserialize)]
-//! struct AppSettings { font_size: u8 }
-//!
-//! impl Settings for AppSettings {
-//!     const DEFAULTS: &str = "# Text size in pixels.\nfont_size: 14\n";
-//!     fn validate(&self) -> Result<(), String> {
-//!         if !(11..=20).contains(&self.font_size) {
-//!             return Err("font_size must be between 11 and 20".into());
-//!         }
-//!         Ok(())
-//!     }
+//! #[derive(Clone, PartialEq, Serialize, Deserialize, Settings)]
+//! struct Preferences {
+//!     /// Text size in pixels.
+//!     #[setting(default = 14, range = 11..=20)]
+//!     size: u8,
 //! }
 //!
+//! let reference = Preferences::defaults_yaml()?;
+//! assert!(reference.contains("size: 14"));
 //! # let dir = tempfile::tempdir()?;
-//! # let path = dir.path().join("settings.yaml");
-//! let mut store = Store::<AppSettings>::open(path)?;
-//! let size = field!(AppSettings, font_size);
-//! store.update(|s| s.font_size += 1)?;
-//! assert_eq!(*size.get(store.get()), 15);
-//! store.reset_field(size)?;
+//! let mut store = Store::<Preferences>::open(dir.path().join("settings.yaml"))?;
+//! store.update(|s| s.size += 1)?;
+//! store.reset_field(Preferences::SIZE)?;
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+//!
+//! Every field needs a default. Stored keys are the Rust field names.
+//! ```compile_fail
+//! #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize, lucille_settings::Settings)]
+//! struct Missing { size: u8 }
+//! ```
 mod document;
+mod field;
 mod store;
 
+pub use field::{Choice, Field, FieldInfo, SettingChoice, SettingValue};
+pub use lucille_settings_derive::{SettingChoice, Settings};
 use serde::{Serialize, de::DeserializeOwned};
 pub use store::Store;
 
-pub trait Settings: Serialize + DeserializeOwned + Clone + PartialEq + 'static {
-    /// Complete flat YAML mapping. Put comments above their keys, with one
-    /// scalar per line. Typically supplied with `include_str!`.
-    const DEFAULTS: &'static str;
-    /// Optional introductory comments for generated files.
-    const HEADER: &'static str =
-        "# Uncomment a setting to override its default. Saving regenerates this file.\n";
+pub trait Settings: Serialize + DeserializeOwned + Default + Clone + PartialEq + 'static {
+    fn fields() -> Result<Vec<FieldInfo>, Error>;
+    fn validate(&self) -> Result<(), String>;
 
-    fn validate(&self) -> Result<(), String> {
-        Ok(())
+    /// A deterministic, fully active reference file. Does not read user settings.
+    fn defaults_yaml() -> Result<String, Error> {
+        document::Document::<Self>::new()?.reference()
     }
 }
 
@@ -65,40 +57,4 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
-}
-
-/// Typed access to a struct member, shared by editing, dirty checks and reset.
-pub struct Field<S, V> {
-    get: fn(&S) -> &V,
-    get_mut: fn(&mut S) -> &mut V,
-}
-
-impl<S, V> Copy for Field<S, V> {}
-impl<S, V> Clone for Field<S, V> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<S, V> Field<S, V> {
-    pub const fn new(get: fn(&S) -> &V, get_mut: fn(&mut S) -> &mut V) -> Self {
-        Self { get, get_mut }
-    }
-
-    pub fn get<'a>(self, settings: &'a S) -> &'a V {
-        (self.get)(settings)
-    }
-    pub fn set(self, settings: &mut S, value: V) {
-        *(self.get_mut)(settings) = value;
-    }
-}
-
-#[macro_export]
-macro_rules! field {
-    ($settings:ty, $member:ident) => {
-        $crate::Field::new(
-            |s: &$settings| &s.$member,
-            |s: &mut $settings| &mut s.$member,
-        )
-    };
 }

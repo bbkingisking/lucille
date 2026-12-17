@@ -8,8 +8,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     *,
 };
-use lucille_settings::{Field, Settings, Store};
-use std::ops::RangeInclusive;
+use lucille_settings::{Field, SettingChoice, Settings, Store};
 
 type Control<S> = dyn Fn(&Entity<Store<S>>, &App) -> AnyElement;
 type Reset<S> = dyn Fn(&mut Store<S>) -> Result<(), lucille_settings::Error>;
@@ -25,14 +24,14 @@ pub struct Row<S> {
 }
 
 impl<S: Settings> Row<S> {
-    fn bound<V: Clone + PartialEq + 'static>(
+    fn bound<V: Copy + PartialEq + 'static>(
         title: &'static str,
         field: Field<S, V>,
         control: impl Fn(&Entity<Store<S>>, &App) -> AnyElement + 'static,
     ) -> Self {
         Self {
             title,
-            description: "",
+            description: field.description,
             modified: Box::new(move |store| store.modified(field)),
             reset: std::rc::Rc::new(move |store| store.reset_field(field)),
             control: Box::new(control),
@@ -44,10 +43,21 @@ impl<S: Settings> Row<S> {
         self
     }
 
-    pub fn choices<V: Copy + PartialEq + 'static>(
+    pub fn choices<V: SettingChoice>(title: &'static str, field: Field<S, V>) -> Self {
+        Self::buttons(
+            title,
+            field,
+            V::CHOICES
+                .iter()
+                .map(|choice| (choice.label, choice.value))
+                .collect(),
+        )
+    }
+
+    fn buttons<V: Copy + PartialEq + 'static>(
         title: &'static str,
         field: Field<S, V>,
-        choices: &'static [(&'static str, V)],
+        choices: Vec<(&'static str, V)>,
     ) -> Self {
         Self::bound(title, field, move |store, cx| {
             let selected = *field.get(store.read(cx).get());
@@ -71,16 +81,11 @@ impl<S: Settings> Row<S> {
     }
 
     pub fn toggle(title: &'static str, field: Field<S, bool>) -> Self {
-        Self::choices(title, field, &[("On", true), ("Off", false)])
+        Self::buttons(title, field, vec![("On", true), ("Off", false)])
     }
 
-    pub fn stepper(
-        title: &'static str,
-        field: Field<S, u8>,
-        range: RangeInclusive<u8>,
-        unit: &'static str,
-    ) -> Self {
-        let (min, max) = range.into_inner();
+    pub fn stepper(title: &'static str, field: Field<S, u8>, unit: &'static str) -> Self {
+        let (min, max) = field.bounds.unwrap_or((u8::MIN, u8::MAX));
         assert!(min <= max, "empty range for {title}");
         Self::bound(title, field, move |store, cx| {
             let value = *field.get(store.read(cx).get());

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/lucille-settings", "crates/lucille-settings-gpui"]
+members = ["crates/lucille-settings", "crates/lucille-settings-gpui", "crates/lucille-settings-derive"]
 resolver = "3"
 
 [workspace.package]
