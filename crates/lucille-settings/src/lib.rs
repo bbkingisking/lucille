@@ -1,5 +1,4 @@
-//! Declare local preferences once. Field order, doc comments, defaults and
-//! ranges drive both the settings file and the optional GPUI controls.
+//! Declare local preferences once. Field order, doc comments, defaults and ranges drive both the settings file and the optional GPUI controls.
 //!
 //! ```
 //! use lucille_settings::{Settings, Store};

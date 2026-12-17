@@ -7,8 +7,7 @@ pub struct Choice<V> {
     pub description: &'static str,
 }
 
-/// Derived on unit enums. Serde determines the spelling on disk, independently
-/// of the button label.
+/// Derived on unit enums. Serde determines the spelling on disk, independently of the button label.
 pub trait SettingChoice: Serialize + Copy + PartialEq + 'static {
     const CHOICES: &'static [Choice<Self>];
 }

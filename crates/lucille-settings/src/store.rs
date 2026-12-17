@@ -5,8 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// One application-wide store. The latest readable configuration stays active
-/// until a valid external edit or a successful write replaces it.
+/// One application-wide store. The latest readable configuration stays active until a valid external edit or a successful write replaces it.
 pub struct Store<S> {
     path: PathBuf,
     document: Document<S>,
@@ -15,8 +14,7 @@ pub struct Store<S> {
 }
 
 impl<S: Settings> Store<S> {
-    /// A broken built-in schema is fatal. A broken user file instead leaves
-    /// defaults available and reports the error through [Self::problem].
+    /// A broken built-in schema is fatal. A broken user file instead leaves defaults available and reports the error through [Self::problem].
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, Error> {
         let document = Document::<S>::new()?;
         let mut store = Self {
@@ -56,8 +54,7 @@ impl<S: Settings> Store<S> {
         result
     }
 
-    /// Apply the edit to the latest file contents. A malformed file blocks
-    /// every mutation, including reset, until the user fixes it.
+    /// Apply the edit to the latest file contents. A malformed file blocks every mutation, including reset, until the user fixes it.
     pub fn update(&mut self, edit: impl FnOnce(&mut S)) -> Result<(), Error> {
         let result = self.read().and_then(|text| {
             let mut next = self.current.clone();

@@ -13,8 +13,7 @@ use lucille_settings::{Field, SettingChoice, Settings, Store};
 type Control<S> = dyn Fn(&Entity<Store<S>>, &App) -> AnyElement;
 type Reset<S> = dyn Fn(&mut Store<S>) -> Result<(), lucille_settings::Error>;
 
-/// Each row is bound to one persistent preference. The field supplies both
-/// the value and reset behavior, so neither needs a second UI declaration.
+/// Each row is bound to one persistent preference. The field supplies both the value and reset behavior, so neither needs a second UI declaration.
 pub struct Row<S> {
     title: &'static str,
     description: &'static str,

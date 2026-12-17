@@ -34,8 +34,7 @@ fn decode<S: Settings>(values: Values) -> Result<S, String> {
     let settings: S = serde_path_to_error::deserialize(Value::Object(values.clone()))
         .map_err(|e| e.to_string())?;
     settings.validate()?;
-    // Catch ignored keys, implicit defaults and lossy serialization before
-    // rewriting a user's file, even without serde(deny_unknown_fields).
+    // Catch ignored keys, implicit defaults and lossy serialization before rewriting a user's file, even without serde(deny_unknown_fields).
     if serde_json::to_value(&settings).map_err(|e| e.to_string())? != Value::Object(values) {
         return Err("keys and values must round-trip through the settings type".into());
     }
@@ -44,12 +43,10 @@ fn decode<S: Settings>(values: Values) -> Result<S, String> {
 
 const HEADER: &str = "\
 # Commented settings follow the defaults, including changes in future versions.
-# Uncomment a setting to override it. Edits apply when the app returns to the
-# foreground. Startup and in-app changes regenerate this file, including comments.
+# Uncomment a setting to override it. Edits apply when the app returns to the foreground. Startup and in-app changes regenerate this file, including comments.
 ";
 
-/// Keep enum names readable. Quote ambiguous strings and arbitrary paths with
-/// JSON escaping, which is also valid single-line YAML.
+/// Keep enum names readable. Quote ambiguous strings and arbitrary paths with JSON escaping, which is also valid single-line YAML.
 pub(crate) fn scalar(value: &Value) -> Result<String, String> {
     match value {
         Value::Array(_) | Value::Object(_) => Err("expected a scalar setting".into()),

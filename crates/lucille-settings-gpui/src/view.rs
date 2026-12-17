@@ -30,8 +30,7 @@ impl<S> Page<S> {
     }
 }
 
-/// Render in a GPUI Kit window. Search shows all matching rows together,
-/// in declaration order. Selecting a category exits search.
+/// Render in a GPUI Kit window. Search shows all matching rows together, in declaration order. Selecting a category exits search.
 pub struct SettingsView<S> {
     store: Entity<Store<S>>,
     pages: Vec<Page<S>>,
